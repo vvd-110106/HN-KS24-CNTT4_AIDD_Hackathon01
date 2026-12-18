@@ -1,5 +1,12 @@
 import { useEffect, useState } from "react";
-import { createSession, fetchHealth, fetchSessions, fetchStudents, fetchTutors } from "./api/sessionsApi";
+import {
+  confirmSession,
+  createSession,
+  fetchHealth,
+  fetchSessions,
+  fetchStudents,
+  fetchTutors,
+} from "./api/sessionsApi";
 
 const INITIAL_FORM = {
   tutorId: "1",
@@ -24,7 +31,7 @@ export default function App() {
   const [students, setStudents] = useState([]);
   const [sessions, setSessions] = useState([]);
   const [form, setForm] = useState(INITIAL_FORM);
-  const [filters, setFilters] = useState({ status: "" });
+  const [filters, setFilters] = useState({ status: "", studentId: "" });
   const [banner, setBanner] = useState(null);
 
   async function refreshList(nextFilters = filters) {
@@ -68,6 +75,16 @@ export default function App() {
     const next = { ...filters, [field]: value };
     setFilters(next);
     refreshList(next);
+  }
+
+  async function handleConfirm(sessionId) {
+    try {
+      await confirmSession(sessionId);
+      setBanner({ type: "ok", text: `Đã xác nhận buổi #${sessionId}` });
+      await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
   }
 
   return (
@@ -119,11 +136,17 @@ export default function App() {
               <option key={value} value={value}>{label}</option>
             ))}
           </select>
+          <select value={filters.studentId} onChange={(e) => changeFilter("studentId", e.target.value)}>
+            <option value="">Tất cả học viên</option>
+            {students.map((student) => (
+              <option key={student.id} value={student.id}>{student.name}</option>
+            ))}
+          </select>
         </div>
         <table>
           <thead>
             <tr>
-              <th>ID</th><th>Gia sư</th><th>Học viên</th><th>Ngày học</th><th>Giờ</th><th>Tiền</th><th>Trạng thái</th>
+              <th>ID</th><th>Gia sư</th><th>Học viên</th><th>Ngày học</th><th>Giờ</th><th>Tiền</th><th>Trạng thái</th><th>Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -136,6 +159,13 @@ export default function App() {
                 <td>{session.startTime} – {session.endTime} ({session.hours} giờ)</td>
                 <td>{money(session.status === "COMPLETED" ? session.paidAmount : session.price + session.extensionFee)}</td>
                 <td>{STATUS_LABELS[session.status] || session.status}</td>
+                <td>
+                  {session.status === "PENDING" && (
+                    <button type="button" onClick={() => handleConfirm(session.id)}>
+                      Xác nhận
+                    </button>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>

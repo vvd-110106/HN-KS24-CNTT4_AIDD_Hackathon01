@@ -64,7 +64,24 @@ public class SessionService {
     return studentRepository.findAllByOrderByIdAsc();
   }
 
-  public List<TutoringSession> listSessions(String statusFilter) {
+  private Long parsePositiveId(String rawValue, String fieldName) {
+    if (!rawValue.matches("^[1-9]\\d*$")) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, fieldName + " must be a positive integer");
+    }
+    try {
+      return Long.parseLong(rawValue);
+    } catch (NumberFormatException ex) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, fieldName + " must be a positive integer");
+    }
+  }
+
+  private void validatePositiveId(Long id, String fieldName) {
+    if (id == null || id <= 0) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, fieldName + " must be a positive integer");
+    }
+  }
+
+  public List<TutoringSession> listSessions(String statusFilter, String rawStudentId) {
     SessionStatus status = null;
     if (statusFilter != null && !statusFilter.isEmpty()) {
       try {
@@ -74,12 +91,41 @@ public class SessionService {
       }
     }
 
-    List<TutoringSession> sessions = sessionRepository.findAllByOrderBySessionDateDescStartTimeDescIdDesc();
+    Long studentId = null;
+    if (rawStudentId != null && !rawStudentId.isEmpty()) {
+      studentId = parsePositiveId(rawStudentId, "studentId");
+    }
+
+    if (studentId != null && !studentRepository.existsById(studentId)) {
+      throw new ApiException(HttpStatus.NOT_FOUND, "Student not found");
+    }
+
+    List<TutoringSession> sessions = sessionRepository.findAllByOrderBySessionDateDescStartTimeAscIdAsc();
     if (status != null) {
       final SessionStatus targetStatus = status;
       sessions = sessions.stream().filter(s -> s.getStatus() == targetStatus).toList();
     }
+    if (studentId != null) {
+      final Long targetStudentId = studentId;
+      sessions = sessions.stream()
+          .filter(s -> s.getStudent() != null && targetStudentId.equals(s.getStudent().getId()))
+          .toList();
+    }
     return sessions;
+  }
+
+  public TutoringSession confirmSession(Long sessionId) {
+    validatePositiveId(sessionId, "id");
+    TutoringSession session = sessionRepository.findById(sessionId)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Session not found"));
+    if (session.getStatus() != SessionStatus.PENDING) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only PENDING sessions can be confirmed");
+    }
+    if (session.getSessionDate().isBefore(getToday())) {
+      throw new ApiException(HttpStatus.CONFLICT, "Cannot confirm a past session");
+    }
+    session.setStatus(SessionStatus.CONFIRMED);
+    return sessionRepository.save(session);
   }
 
   /** Hours of the student's sessions (not CANCELLED) in the Monday-Sunday week of the given date. */
