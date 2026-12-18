@@ -5,7 +5,7 @@
 - **Lớp:**CNTT04
 - **Link repository GitHub:**https://github.com/vvd-110106/HN-KS24-CNTT4_AIDD_Hackathon01
 - **Hệ điều hành:** (Windows)
-- **Phiên bản Java, Node.js:**
+- **Phiên bản Java, Node.js:** OpenJDK 17.0.18, Node.js v22.18.0 (npm 11.15.0)
 
 ---
 
@@ -14,7 +14,11 @@
 Ghi đường dẫn các tệp quy ước dự án, đặc tả và kế hoạch trong repository (giảng viên chấm trực tiếp trên các tệp này). Ghi rõ tệp và mục chứa quyết định của bạn về trường hợp buổi học bị rút ngắn do gia sư (mục 4.3):
 
 ```text
-(Ghi tại đây)
+- Quy ước dự án: AGENTS.md
+- Đặc tả kỹ thuật: docs/SPEC.md
+- Kế hoạch triển khai: docs/PLAN.md
+- Bản nháp bằng chứng chi tiết: docs/evidence-draft.md
+- Quyết định về buổi học bị rút ngắn do gia sư (mục 4.3): docs/SPEC.md – Mục 5 ("Quy tắc tự quyết – Buổi học bị rút ngắn do gia sư", gồm 5.1 Câu hỏi, 5.2 Quyết định, 5.3 Lưu trữ/API/Giao diện với cột nullable actual_hours, 5.4 Lý do, 5.5 Ca kiểm).
 ```
 
 ---
@@ -193,11 +197,13 @@ curl -s -i "http://localhost:8080/api/reports/summary?from=2026-12-01"
 - Xem báo cáo 2026-12-18..2026-12-25 -> hiển thị "Hoàn thành 7", "Đã huỷ 1", "Doanh thu 2.620.000 VND", "Tỷ lệ huỷ 13%".
 - Hoàn thành buổi #2 qua form Hoàn thành (nhập pointsToUse=46, bỏ trống actualHours) -> banner "Đã hoàn thành buổi #2 · Thực trả 314.000 VND · Tích 31 điểm · Điểm mới: 31"; điểm HV 2 trên thanh điểm tự cập nhật ngay từ "46 điểm" sang "31 điểm" (không cần reload).
 - Tải lại trang (reload): #2 vẫn "Đã học xong" (314.000 VND), HV 2 vẫn "31 điểm", xem lại báo cáo 2026-12-18..2026-12-25 cập nhật thành "Hoàn thành 8, Đã huỷ 1, Doanh thu 2.934.000 VND, Tỷ lệ huỷ 11%".
-- Nhập khoảng báo cáo sai 2026-12-31..2026-12-01 -> hiện banner lỗi "from must be on or before to"; 0 lỗi JS/React (Page errors: []).
+- Mở form Hoàn thành trên #5 (2 giờ, 300.000 VND): hiển thị gợi ý "Tối đa 30%: 90 điểm"; khi nhập actualHours=1 tự cập nhật thành "Tổng dự kiến: 150.000 VND · Tối đa 30%: 45 điểm".
+- Nhập khoảng báo cáo sai 2026-12-31..2026-12-01 -> xoá kết quả báo cáo cũ và hiện banner lỗi "from must be on or before to".
+- Hồi quy giao diện: đặt buổi mới #25 qua form "Đặt buổi học" (2026-12-30, 10:00-11:00, 150.000 VND), thử các bộ lọc PENDING/COMPLETED/CANCELLED, tải lại trang xác nhận #25 vẫn tồn tại; 0 lỗi JS/React (Page errors: []).
 
-[4. Kiểm thử tự động & build]
-- ./gradlew test: 47/47 PASS (SessionServiceTest: 36, SessionControllerTest: 9, ReportControllerTest: 2).
-- frontend npm run build: thành công (built in 845ms).
+[4. Kiểm thử tự động & build cuối]
+- ./gradlew test --rerun-tasks: 48/48 PASS (SessionServiceTest: 37, SessionControllerTest: 9, ReportControllerTest: 2).
+- frontend npm run build: thành công (built in 647ms).
 ```
 
 ---
@@ -206,9 +212,9 @@ curl -s -i "http://localhost:8080/api/reports/summary?from=2026-12-01"
 
 | STT | Đoạn mã lỗi | Hậu quả khi chạy thật (ví dụ bằng dữ liệu mẫu) | Cách sửa đúng |
 |---|---|---|---|
-| 1 | | | |
-| 2 | | | |
-| 3 | | | |
+| 1 | `SessionService.java` (`calculateExtraHoursFee`, dòng 220–227 `sample-agent.diff`): `fee += hourlyRate * (ratePercentFor(hourStart) / 100);` | Phép chia số nguyên `150 / 100` trong Java bị cắt phần lẻ thành `1`, nên mọi giờ thêm từ `18:00` trở đi chỉ tính `100%` thay vì `150%`. Ví dụ buổi `#8` (gia sư `#3` giá `180.000` VND/giờ, `15:00–17:00`) thêm `2` giờ (`17:00–18:00` mức `100%` + `18:00–19:00` mức `150%`): đúng phải ra `180.000 + 270.000 = 450.000` VND, nhưng đoạn mã lỗi chỉ tính `180.000 × 1 + 180.000 × 1 = 360.000` VND (thiếu `90.000` VND). | Dùng `long` và nhân trước khi chia: `fee += ((long) hourlyRate * ratePercentFor(hourStart)) / 100L;`. |
+| 2 | `SessionService.java` (`confirmSession`, dòng 288–295 `sample-agent.diff`): chỉ kiểm tra `session.getSessionDate().isBefore(getToday())` rồi đặt thẳng `session.setStatus(SessionStatus.CONFIRMED)`, không kiểm tra trạng thái hiện tại là `PENDING`. | Có thể xác nhận nhầm buổi không phải `PENDING`. Ví dụ buổi `#9` (`2026-12-25 >= 2026-12-23`, trạng thái `CANCELLED`, học viên `#1`) khi gọi `POST /api/sessions/9/confirm` bị chuyển ngược từ `CANCELLED` thành `CONFIRMED` thay vì trả `409`, làm "hồi sinh" buổi đã huỷ và đẩy tổng giờ tuần của học viên `#1` từ `6` lên `8` giờ (vượt hạn mức `6` giờ). Tương tự, gọi xác nhận buổi `#1` (đã `CONFIRMED`) cũng trả `200` thay vì `409`. | Bổ sung kiểm tra trạng thái ngay sau `findSession`: `if (session.getStatus() != SessionStatus.PENDING) throw new ApiException(HttpStatus.CONFLICT, "Only PENDING sessions can be confirmed");`. |
+| 3 | `SessionService.java` (`extendSession`, dòng 313–317 `sample-agent.diff`): `LocalTime newEndTime = oldEndTime.plusHours(extraHours); if (!newEndTime.isBefore(CLOSING_TIME)) { throw ... }` | Điều kiện `!newEndTime.isBefore(CLOSING_TIME)` tương đương `newEndTime >= 21:00`, nên chặn nhầm buổi kết thúc **đúng `21:00`** (vốn hợp lệ theo đề). Ví dụ buổi `#6` (`2026-12-24`, `19:00–20:00`, `CONFIRMED`, HV `#2` đang có `7/8` giờ tuần `12-21..12-27`) khi thêm `1` giờ kết thúc đúng `21:00` lại bị từ chối nhầm với lỗi `409 "The session must end by 21:00"`. Ngoài ra dùng `LocalTime.plusHours` có rủi ro quấn vòng qua `00:00` khi vượt `23:59`. | Kiểm tra bằng phép cộng số nguyên theo giờ: `int newEndHour = session.getStartTime().getHour() + session.getHours() + extraHours; if (newEndHour > CLOSING_TIME.getHour()) throw new ApiException(HttpStatus.CONFLICT, "Extended session cannot end after 21:00");`. |
 
 ---
 
@@ -217,5 +223,65 @@ curl -s -i "http://localhost:8080/api/reports/summary?from=2026-12-01"
 Dán kết quả `git log --oneline`, `git diff --stat <commit đầu> HEAD`, `git status` và `npm run build` (trong `frontend/`). Ghi 1–2 câu nhận xét: có tệp nào bị sửa ngoài phạm vi không.
 
 ```text
-(Dán kết quả tại đây)
+=== git log --oneline (truoc commit tai lieu cuoi) ===
+97346f9 fix: bo sung transactional readOnly, goi y tran 30% va test bien
+2d74ae1 feat: hoan thanh buoi, diem thuong, actualHours va bao cao
+f66ff35 feat: them gio hoc, tinh phi va lich su
+9c4f6fa feat: sua thu tu, loc hoc vien, xac nhan buoi
+f259490 docs: them quy uoc, dac ta va ke hoach
+fbe7763 chore: them starter-kit goc chua sua
+
+=== git diff --stat fbe7763 HEAD (so voi commit starter-kit goc) ===
+ AGENTS.md                                          | 119 +++
+ docs/PLAN.md                                       | 405 ++++++++++
+ docs/SPEC.md                                       | 464 ++++++++++++
+ docs/evidence-draft.md                             | 322 ++++++++
+ submission.md                                      | 161 +++-
+ .../com/tutorhub/controller/ReportController.java  |  25 +
+ .../com/tutorhub/controller/SessionController.java |  34 +-
+ .../com/tutorhub/dto/CompleteSessionRequest.java   |  19 +
+ .../com/tutorhub/dto/CompleteSessionResponse.java  |  23 +
+ .../com/tutorhub/dto/ExtendSessionRequest.java     |  11 +
+ .../com/tutorhub/dto/ExtendSessionResponse.java    |  21 +
+ .../com/tutorhub/dto/ReportSummaryResponse.java    |  32 +
+ .../com/tutorhub/dto/SessionExtensionResponse.java |  57 ++
+ .../com/tutorhub/dto/StrictIntegerDeserializer.java|  22 +
+ .../com/tutorhub/exception/GlobalExceptionHandler.java | 14 +
+ .../java/com/tutorhub/model/SessionExtension.java  |  56 ++
+ .../java/com/tutorhub/model/TutoringSession.java   |   6 +
+ .../repository/SessionExtensionRepository.java     |   9 +
+ .../repository/TutoringSessionRepository.java      |   4 +-
+ .../java/com/tutorhub/service/SessionService.java  | 245 +++++-
+ .../tutorhub/controller/ReportControllerTest.java  |  46 ++
+ .../tutorhub/controller/SessionControllerTest.java | 170 +++++
+ .../com/tutorhub/service/SessionServiceTest.java   | 849 +++++++++++++++++++++
+ tutorhub-sessions/frontend/src/App.jsx             | 295 ++++++-
+ tutorhub-sessions/frontend/src/api/sessionsApi.js  |  42 +-
+ tutorhub-sessions/frontend/src/styles.css          |  11 +
+ 26 files changed, 3443 insertions(+), 19 deletions(-)
+
+=== Xác minh khởi động sạch từ init.sql gốc trên CSDL kiểm thử riêng (tutorhub_verify_db, cổng 8081) ===
+- Trước khi bật backend: SHOW TABLES -> sessions, students, tutors.
+- Sau khi bật backend: /api/health -> ok=True, today=2026-12-23; /api/sessions -> total=22, 2026-12-23=[#1, #3, #2].
+- SHOW TABLES -> session_extensions, sessions, students, tutors; DESCRIBE session_extensions đủ 7 cột (có FK session_id);
+  SHOW COLUMNS FROM sessions LIKE 'actual_hours' -> actual_hours | int | YES | NULL.
+- Đã dừng cổng 8081 và xoá sạch tutorhub_verify_db.
+
+=== Kiểm thử tự động & Build ===
+- .\gradlew.bat test --rerun-tasks: BUILD SUCCESSFUL (48/48 PASS: SessionServiceTest=37, SessionControllerTest=9, ReportControllerTest=2).
+- frontend npm run build:
+  vite v5.4.21 building for production...
+  ✓ 32 modules transformed.
+  dist/index.html                   0.42 kB │ gzip:  0.29 kB
+  dist/assets/index-CytAX1du.css    1.75 kB │ gzip:  0.68 kB
+  dist/assets/index-CZ7uy23I.js   154.04 kB │ gzip: 49.20 kB
+  ✓ built in 647ms
+
+=== Kiểm tra git status & quy ước AGENTS.md ===
+- git check-ignore -v -- tutorhub-sessions/.env -> tutorhub-sessions/.gitignore:1:.env
+- git ls-files | grep -E "\.env$|build/|\.gradle/|node_modules/" -> trống.
+- LocalDate.now trong backend/src/main -> trống; double/float trong service -> trống; @Transactional gắn trên extendSession, completeSession, listSessionExtensions(readOnly=true).
+
+=== Nhận xét phạm vi sửa ===
+Không có tệp nào bị sửa ngoài phạm vi: toàn bộ thay đổi chỉ nằm trong AGENTS.md, docs/, submission.md, tutorhub-sessions/backend/src/ và tutorhub-sessions/frontend/src/. Các tệp gốc sample-agent.diff, tutorhub-sessions/database/init.sql, CorsConfig.java, .env.example, application.properties và .env đều được giữ nguyên vẹn, không commit tệp rác hay bí mật.
 ```

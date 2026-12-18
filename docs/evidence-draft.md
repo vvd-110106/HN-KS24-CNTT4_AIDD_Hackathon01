@@ -320,3 +320,19 @@ DESCRIBE sessions:
 - Tải lại trang (`page.reload`): `Tran Minh Chau` vẫn là `31 điểm`, `#2` vẫn là `Đã học xong`, xem lại báo cáo `2026-12-18..2026-12-25` cập nhật thành `Hoàn thành 8, Đã huỷ 1, Doanh thu 2.934.000 VND, Tỷ lệ huỷ 11%`.
 - Nhập khoảng báo cáo ngược `2026-12-31..2026-12-01`: hiện banner lỗi `from must be on or before to`.
 - `Page errors: []` (0 lỗi JS/React).
+
+---
+
+## Mục 4.4 & 4.5 – Phản biện `sample-agent.diff`, kiểm thử hồi quy và xác minh CSDL riêng
+
+1. **Phản biện `sample-agent.diff` (đã điền đầy đủ bảng 3 lỗi trong mục 5 của `submission.md`):**
+   - Lỗi 1: `calculateExtraHoursFee` chia nguyên `ratePercentFor(hourStart) / 100` (`150 / 100 = 1`), làm buổi `#8` tính sai `360.000` thay vì `450.000` VND.
+   - Lỗi 2: `confirmSession` thiếu kiểm tra `status == PENDING`, làm buổi `#9` (`CANCELLED`) bị chuyển ngược sang `CONFIRMED` và làm vượt hạn mức tuần của HV 1.
+   - Lỗi 3: `extendSession` dùng `!newEndTime.isBefore(CLOSING_TIME)` cùng `LocalTime.plusHours`, chặn nhầm buổi `#6` kết thúc đúng `21:00` và có nguy cơ quấn vòng qua `00:00`.
+2. **Kiểm thử hồi quy giao diện (Playwright + Chrome profile tạm, do agent thực hiện):**
+   - Đặt buổi mới `#25` qua form `Đặt buổi học` (`2026-12-30`, `10:00–11:00`, `150.000 VND`), lọc `PENDING`/`COMPLETED`/`CANCELLED`, tải lại trang xác nhận `#25` đã lưu; form Hoàn thành hiển thị gợi ý trần 30% động (`90 -> 45 điểm` khi nhập `actualHours=1`), báo cáo lỗi tự xoá số liệu cũ; `Page errors: []`.
+3. **Xác minh schema từ `init.sql` gốc trên CSDL kiểm thử riêng `tutorhub_verify_db` (cổng `8081`):**
+   - Trước khởi động backend: 3 bảng (`sessions, students, tutors`).
+   - Sau khởi động backend: tự tạo `session_extensions` (có FK `session_id`) và cột `sessions.actual_hours` (`int, YES`); `/api/health` trả `today=2026-12-23`, `/api/sessions` trả `22` buổi, ngày `2026-12-23` là `#1, #3, #2`. Đã dừng cổng `8081` và xoá sạch `tutorhub_verify_db`.
+4. **Kiểm thử tự động & build cuối:** `.\gradlew.bat test --rerun-tasks` đạt `48/48 PASS`; `npm run build` trong `frontend/` thành công (`built in 647ms`).
+5. **Code Review (tác nhân `Whole-Branch Code Reviewer`):** `No Critical or Important issues found`; đã hoàn thiện các góp ý nhỏ ở commit `97346f9`.
