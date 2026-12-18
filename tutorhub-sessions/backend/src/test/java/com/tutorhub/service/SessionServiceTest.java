@@ -8,15 +8,21 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.tutorhub.dto.CreateSessionRequest;
+import com.tutorhub.dto.ExtendSessionRequest;
+import com.tutorhub.dto.ExtendSessionResponse;
+import com.tutorhub.dto.SessionExtensionResponse;
 import com.tutorhub.exception.ApiException;
+import com.tutorhub.model.SessionExtension;
 import com.tutorhub.model.SessionStatus;
 import com.tutorhub.model.Student;
 import com.tutorhub.model.Subject;
 import com.tutorhub.model.Tutor;
 import com.tutorhub.model.TutoringSession;
+import com.tutorhub.repository.SessionExtensionRepository;
 import com.tutorhub.repository.StudentRepository;
 import com.tutorhub.repository.TutorRepository;
 import com.tutorhub.repository.TutoringSessionRepository;
+import static org.mockito.Mockito.never;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
@@ -36,12 +42,14 @@ class SessionServiceTest {
   @Mock private TutoringSessionRepository sessionRepository;
   @Mock private TutorRepository tutorRepository;
   @Mock private StudentRepository studentRepository;
+  @Mock private SessionExtensionRepository extensionRepository;
 
   private SessionService sessionService;
 
   @BeforeEach
   void setUp() {
-    sessionService = new SessionService(sessionRepository, tutorRepository, studentRepository, TEST_TODAY_RAW);
+    sessionService =
+        new SessionService(sessionRepository, tutorRepository, studentRepository, extensionRepository, TEST_TODAY_RAW);
   }
 
   private Tutor buildTutor(Long id, int hourlyRate) {
@@ -300,5 +308,257 @@ class SessionServiceTest {
         .isInstanceOf(ApiException.class)
         .extracting(ex -> ((ApiException) ex).getStatus())
         .isEqualTo(HttpStatus.CONFLICT);
+  }
+
+  private ExtendSessionRequest extendReq(Integer extraHours) {
+    ExtendSessionRequest req = new ExtendSessionRequest();
+    req.setExtraHours(extraHours);
+    return req;
+  }
+
+  @Test
+  void extendSession_before1800Charges100PercentAndSavesHistory() {
+    Tutor tutor = buildTutor(101L, 160000);
+    Student student = buildStudent(201L, 10, 0);
+    TutoringSession session =
+        buildSession(601L, tutor, student, TEST_TODAY.plusDays(1), LocalTime.of(14, 0), 2, SessionStatus.PENDING);
+
+    when(sessionRepository.findById(601L)).thenReturn(Optional.of(session));
+    when(sessionRepository.findByStudentIdAndSessionDateBetweenAndStatusNot(
+            eq(201L), any(LocalDate.class), any(LocalDate.class), eq(SessionStatus.CANCELLED)))
+        .thenReturn(List.of(session));
+    when(sessionRepository.save(any(TutoringSession.class))).thenAnswer(inv -> inv.getArgument(0));
+    when(extensionRepository.save(any(SessionExtension.class))).thenAnswer(inv -> {
+      SessionExtension ext = inv.getArgument(0);
+      ext.setId(901L);
+      return ext;
+    });
+    when(extensionRepository.findBySessionIdOrderByIdAsc(601L)).thenAnswer(inv -> {
+      SessionExtension ext = new SessionExtension();
+      ext.setId(901L);
+      ext.setSession(session);
+      ext.setOldEndTime(LocalTime.of(16, 0));
+      ext.setNewEndTime(LocalTime.of(17, 0));
+      ext.setExtraHours(1);
+      ext.setFee(160000L);
+      ext.setCreatedDate(TEST_TODAY);
+      return List.of(ext);
+    });
+
+    ExtendSessionResponse response = sessionService.extendSession(601L, extendReq(1));
+
+    assertThat(response.getFee()).isEqualTo(160000L);
+    assertThat(response.getSession().getPrice()).isEqualTo(320000);
+    assertThat(response.getSession().getExtensionFee()).isEqualTo(160000);
+    assertThat(response.getSession().getHours()).isEqualTo(3);
+    assertThat(response.getSession().getExtensionCount()).isEqualTo(1);
+    assertThat(response.getHistory()).hasSize(1);
+    assertThat(response.getHistory().get(0).getOldEndTime()).isEqualTo(LocalTime.of(16, 0));
+    assertThat(response.getHistory().get(0).getNewEndTime()).isEqualTo(LocalTime.of(17, 0));
+  }
+
+  @Test
+  void extendSession_spanning1800Charges100Then150AndAllowsMoreThan3Hours() {
+    Tutor tutor = buildTutor(102L, 180000);
+    Student student = buildStudent(202L, 10, 0);
+    TutoringSession session =
+        buildSession(602L, tutor, student, TEST_TODAY.plusDays(2), LocalTime.of(15, 0), 2, SessionStatus.CONFIRMED);
+
+    when(sessionRepository.findById(602L)).thenReturn(Optional.of(session));
+    when(sessionRepository.findByStudentIdAndSessionDateBetweenAndStatusNot(
+            eq(202L), any(LocalDate.class), any(LocalDate.class), eq(SessionStatus.CANCELLED)))
+        .thenReturn(List.of(session));
+    when(sessionRepository.save(any(TutoringSession.class))).thenAnswer(inv -> inv.getArgument(0));
+    when(extensionRepository.save(any(SessionExtension.class))).thenAnswer(inv -> inv.getArgument(0));
+    when(extensionRepository.findBySessionIdOrderByIdAsc(602L)).thenReturn(List.of());
+
+    ExtendSessionResponse response = sessionService.extendSession(602L, extendReq(2));
+
+    // 17:00-18:00 = 180000 (100%), 18:00-19:00 = 270000 (150%) => 450000
+    assertThat(response.getFee()).isEqualTo(450000L);
+    assertThat(response.getSession().getHours()).isEqualTo(4);
+    assertThat(response.getSession().getEndTime()).isEqualTo(LocalTime.of(19, 0));
+    assertThat(response.getSession().getPrice()).isEqualTo(360000);
+    assertThat(response.getSession().getExtensionFee()).isEqualTo(450000);
+    assertThat(response.getSession().getExtensionCount()).isEqualTo(1);
+  }
+
+  @Test
+  void extendSession_endingExactlyAt2100AndExactlyAtWeeklyLimitIsAllowed() {
+    Tutor tutor = buildTutor(103L, 220000);
+    Student student = buildStudent(203L, 8, 0);
+    TutoringSession other1 =
+        buildSession(610L, tutor, student, TEST_TODAY, LocalTime.of(9, 0), 3, SessionStatus.COMPLETED);
+    TutoringSession other2 =
+        buildSession(611L, tutor, student, TEST_TODAY.plusDays(1), LocalTime.of(10, 0), 3, SessionStatus.CONFIRMED);
+    TutoringSession target =
+        buildSession(603L, tutor, student, TEST_TODAY.plusDays(2), LocalTime.of(19, 0), 1, SessionStatus.CONFIRMED);
+
+    when(sessionRepository.findById(603L)).thenReturn(Optional.of(target));
+    when(sessionRepository.findByStudentIdAndSessionDateBetweenAndStatusNot(
+            eq(203L), any(LocalDate.class), any(LocalDate.class), eq(SessionStatus.CANCELLED)))
+        .thenReturn(List.of(other1, other2, target));
+    when(sessionRepository.save(any(TutoringSession.class))).thenAnswer(inv -> inv.getArgument(0));
+    when(extensionRepository.save(any(SessionExtension.class))).thenAnswer(inv -> inv.getArgument(0));
+    when(extensionRepository.findBySessionIdOrderByIdAsc(603L)).thenReturn(List.of());
+
+    ExtendSessionResponse response = sessionService.extendSession(603L, extendReq(1));
+
+    // 20:00-21:00 = 150% of 220000 = 330000; week total = 3 + 3 + (1 + 1) = 8 == limit
+    assertThat(response.getFee()).isEqualTo(330000L);
+    assertThat(response.getSession().getEndTime()).isEqualTo(LocalTime.of(21, 0));
+    assertThat(response.getSession().getHours()).isEqualTo(2);
+  }
+
+  @Test
+  void extendSession_allowsTodaySession() {
+    Tutor tutor = buildTutor(101L, 250000);
+    Student student = buildStudent(201L, 6, 0);
+    TutoringSession todaySession =
+        buildSession(604L, tutor, student, TEST_TODAY, LocalTime.of(9, 0), 1, SessionStatus.PENDING);
+
+    when(sessionRepository.findById(604L)).thenReturn(Optional.of(todaySession));
+    when(sessionRepository.findByStudentIdAndSessionDateBetweenAndStatusNot(
+            eq(201L), any(LocalDate.class), any(LocalDate.class), eq(SessionStatus.CANCELLED)))
+        .thenReturn(List.of(todaySession));
+    when(sessionRepository.save(any(TutoringSession.class))).thenAnswer(inv -> inv.getArgument(0));
+    when(extensionRepository.save(any(SessionExtension.class))).thenAnswer(inv -> inv.getArgument(0));
+    when(extensionRepository.findBySessionIdOrderByIdAsc(604L)).thenReturn(List.of());
+
+    ExtendSessionResponse response = sessionService.extendSession(604L, extendReq(1));
+
+    assertThat(response.getFee()).isEqualTo(250000L);
+    assertThat(response.getSession().getHours()).isEqualTo(2);
+  }
+
+  @Test
+  void extendSession_rejectsEndingAfter2100With409AndDoesNotPersist() {
+    Tutor tutor = buildTutor(101L, 200000);
+    Student student = buildStudent(201L, 10, 0);
+    TutoringSession lateSession =
+        buildSession(605L, tutor, student, TEST_TODAY.plusDays(1), LocalTime.of(20, 0), 1, SessionStatus.PENDING);
+
+    when(sessionRepository.findById(605L)).thenReturn(Optional.of(lateSession));
+
+    assertThatThrownBy(() -> sessionService.extendSession(605L, extendReq(1)))
+        .isInstanceOf(ApiException.class)
+        .extracting(ex -> ((ApiException) ex).getStatus())
+        .isEqualTo(HttpStatus.CONFLICT);
+
+    verify(sessionRepository, never()).save(any());
+    verify(extensionRepository, never()).save(any());
+  }
+
+  @Test
+  void extendSession_rejectsWeeklyLimitExceededWith409AndDoesNotPersist() {
+    Tutor tutor = buildTutor(101L, 150000);
+    Student student = buildStudent(201L, 6, 0);
+    TutoringSession s1 = buildSession(620L, tutor, student, TEST_TODAY, LocalTime.of(9, 0), 2, SessionStatus.CONFIRMED);
+    TutoringSession s2 = buildSession(621L, tutor, student, TEST_TODAY.plusDays(1), LocalTime.of(10, 0), 2, SessionStatus.PENDING);
+    TutoringSession s3 = buildSession(622L, tutor, student, TEST_TODAY.plusDays(2), LocalTime.of(14, 0), 2, SessionStatus.CONFIRMED);
+
+    when(sessionRepository.findById(622L)).thenReturn(Optional.of(s3));
+    when(sessionRepository.findByStudentIdAndSessionDateBetweenAndStatusNot(
+            eq(201L), any(LocalDate.class), any(LocalDate.class), eq(SessionStatus.CANCELLED)))
+        .thenReturn(List.of(s1, s2, s3));
+
+    assertThatThrownBy(() -> sessionService.extendSession(622L, extendReq(1)))
+        .isInstanceOf(ApiException.class)
+        .extracting(ex -> ((ApiException) ex).getStatus())
+        .isEqualTo(HttpStatus.CONFLICT);
+
+    verify(sessionRepository, never()).save(any());
+    verify(extensionRepository, never()).save(any());
+  }
+
+  @Test
+  void extendSession_rejectsThirdExtensionWith409() {
+    Tutor tutor = buildTutor(101L, 200000);
+    Student student = buildStudent(201L, 10, 0);
+    TutoringSession session =
+        buildSession(606L, tutor, student, TEST_TODAY.plusDays(1), LocalTime.of(10, 0), 3, SessionStatus.PENDING);
+    session.setExtensionCount(2);
+
+    when(sessionRepository.findById(606L)).thenReturn(Optional.of(session));
+
+    assertThatThrownBy(() -> sessionService.extendSession(606L, extendReq(1)))
+        .isInstanceOf(ApiException.class)
+        .extracting(ex -> ((ApiException) ex).getStatus())
+        .isEqualTo(HttpStatus.CONFLICT);
+  }
+
+  @Test
+  void extendSession_rejectsPastCompletedOrCancelledWith409() {
+    Tutor tutor = buildTutor(101L, 200000);
+    Student student = buildStudent(201L, 10, 0);
+
+    TutoringSession past = buildSession(607L, tutor, student, TEST_TODAY.minusDays(1), LocalTime.of(10, 0), 2, SessionStatus.PENDING);
+    when(sessionRepository.findById(607L)).thenReturn(Optional.of(past));
+    assertThatThrownBy(() -> sessionService.extendSession(607L, extendReq(1)))
+        .isInstanceOf(ApiException.class)
+        .extracting(ex -> ((ApiException) ex).getStatus())
+        .isEqualTo(HttpStatus.CONFLICT);
+
+    for (SessionStatus status : List.of(SessionStatus.COMPLETED, SessionStatus.CANCELLED)) {
+      TutoringSession nonActive = buildSession(608L, tutor, student, TEST_TODAY.plusDays(1), LocalTime.of(10, 0), 2, status);
+      when(sessionRepository.findById(608L)).thenReturn(Optional.of(nonActive));
+      assertThatThrownBy(() -> sessionService.extendSession(608L, extendReq(1)))
+          .isInstanceOf(ApiException.class)
+          .extracting(ex -> ((ApiException) ex).getStatus())
+          .isEqualTo(HttpStatus.CONFLICT);
+    }
+  }
+
+  @Test
+  void extendSession_rejectsInvalidExtraHoursWith400Before404() {
+    for (Integer bad : new Integer[] {null, 0, -1, 3}) {
+      assertThatThrownBy(() -> sessionService.extendSession(999L, extendReq(bad)))
+          .isInstanceOf(ApiException.class)
+          .extracting(ex -> ((ApiException) ex).getStatus())
+          .isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+    assertThatThrownBy(() -> sessionService.extendSession(999L, null))
+        .isInstanceOf(ApiException.class)
+        .extracting(ex -> ((ApiException) ex).getStatus())
+        .isEqualTo(HttpStatus.BAD_REQUEST);
+  }
+
+  @Test
+  void extendSession_throws404WhenSessionMissing() {
+    when(sessionRepository.findById(999L)).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> sessionService.extendSession(999L, extendReq(1)))
+        .isInstanceOf(ApiException.class)
+        .extracting(ex -> ((ApiException) ex).getStatus())
+        .isEqualTo(HttpStatus.NOT_FOUND);
+  }
+
+  @Test
+  void listSessionExtensions_returnsHistoryOr404() {
+    when(sessionRepository.existsById(999L)).thenReturn(false);
+    assertThatThrownBy(() -> sessionService.listSessionExtensions(999L))
+        .isInstanceOf(ApiException.class)
+        .extracting(ex -> ((ApiException) ex).getStatus())
+        .isEqualTo(HttpStatus.NOT_FOUND);
+
+    Tutor tutor = buildTutor(101L, 180000);
+    Student student = buildStudent(201L, 10, 0);
+    TutoringSession session = buildSession(602L, tutor, student, TEST_TODAY, LocalTime.of(15, 0), 4, SessionStatus.CONFIRMED);
+    SessionExtension ext = new SessionExtension();
+    ext.setId(1L);
+    ext.setSession(session);
+    ext.setOldEndTime(LocalTime.of(17, 0));
+    ext.setNewEndTime(LocalTime.of(19, 0));
+    ext.setExtraHours(2);
+    ext.setFee(450000L);
+    ext.setCreatedDate(TEST_TODAY);
+
+    when(sessionRepository.existsById(602L)).thenReturn(true);
+    when(extensionRepository.findBySessionIdOrderByIdAsc(602L)).thenReturn(List.of(ext));
+
+    List<SessionExtensionResponse> list = sessionService.listSessionExtensions(602L);
+    assertThat(list).hasSize(1);
+    assertThat(list.get(0).getFee()).isEqualTo(450000L);
+    assertThat(list.get(0).getSessionId()).isEqualTo(602L);
   }
 }

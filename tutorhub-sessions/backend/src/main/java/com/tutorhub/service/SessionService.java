@@ -1,11 +1,16 @@
 package com.tutorhub.service;
 
 import com.tutorhub.dto.CreateSessionRequest;
+import com.tutorhub.dto.ExtendSessionRequest;
+import com.tutorhub.dto.ExtendSessionResponse;
+import com.tutorhub.dto.SessionExtensionResponse;
 import com.tutorhub.exception.ApiException;
+import com.tutorhub.model.SessionExtension;
 import com.tutorhub.model.SessionStatus;
 import com.tutorhub.model.Student;
 import com.tutorhub.model.Tutor;
 import com.tutorhub.model.TutoringSession;
+import com.tutorhub.repository.SessionExtensionRepository;
 import com.tutorhub.repository.StudentRepository;
 import com.tutorhub.repository.TutorRepository;
 import com.tutorhub.repository.TutoringSessionRepository;
@@ -18,26 +23,34 @@ import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class SessionService {
   public static final LocalTime OPENING_TIME = LocalTime.of(8, 0);
   public static final LocalTime CLOSING_TIME = LocalTime.of(21, 0);
   public static final int MAX_BOOKED_HOURS = 3;
+  public static final int MAX_EXTENSION_COUNT = 2;
+  public static final int MAX_EXTRA_HOURS = 2;
+  public static final int EVENING_START_HOUR = 18;
+  public static final long EVENING_RATE_PERCENT = 150L;
 
   private final TutoringSessionRepository sessionRepository;
   private final TutorRepository tutorRepository;
   private final StudentRepository studentRepository;
+  private final SessionExtensionRepository extensionRepository;
   private final String configuredToday;
 
   public SessionService(
       TutoringSessionRepository sessionRepository,
       TutorRepository tutorRepository,
       StudentRepository studentRepository,
+      SessionExtensionRepository extensionRepository,
       @Value("${tutorhub.today:2026-12-23}") String configuredToday) {
     this.sessionRepository = sessionRepository;
     this.tutorRepository = tutorRepository;
     this.studentRepository = studentRepository;
+    this.extensionRepository = extensionRepository;
     this.configuredToday = configuredToday;
   }
 
@@ -126,6 +139,90 @@ public class SessionService {
     }
     session.setStatus(SessionStatus.CONFIRMED);
     return sessionRepository.save(session);
+  }
+
+  public static long calculateExtraHoursFee(int hourlyRate, int oldEndHour, int extraHours) {
+    long fee = 0L;
+    long rate = hourlyRate;
+    for (int i = 0; i < extraHours; i++) {
+      int hourStart = oldEndHour + i;
+      if (hourStart < EVENING_START_HOUR) {
+        fee += rate;
+      } else {
+        fee += (rate * EVENING_RATE_PERCENT) / 100L;
+      }
+    }
+    return fee;
+  }
+
+  @Transactional
+  public ExtendSessionResponse extendSession(Long sessionId, ExtendSessionRequest request) {
+    validatePositiveId(sessionId, "id");
+    Integer extraHours = request == null ? null : request.getExtraHours();
+    if (extraHours == null || extraHours < 1 || extraHours > MAX_EXTRA_HOURS) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "extraHours must be 1 or 2");
+    }
+
+    TutoringSession session = sessionRepository.findById(sessionId)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Session not found"));
+    if (session.getStatus() != SessionStatus.PENDING && session.getStatus() != SessionStatus.CONFIRMED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only PENDING or CONFIRMED sessions can be extended");
+    }
+    LocalDate today = getToday();
+    if (session.getSessionDate().isBefore(today)) {
+      throw new ApiException(HttpStatus.CONFLICT, "Cannot extend a past session");
+    }
+    if (session.getExtensionCount() >= MAX_EXTENSION_COUNT) {
+      throw new ApiException(HttpStatus.CONFLICT, "Session has reached the maximum of 2 extensions");
+    }
+
+    int startHour = session.getStartTime().getHour();
+    int oldEndHour = startHour + session.getHours();
+    int newHours = session.getHours() + extraHours;
+    int newEndHour = startHour + newHours;
+    if (newEndHour > CLOSING_TIME.getHour()) {
+      throw new ApiException(HttpStatus.CONFLICT, "Extended session cannot end after 21:00");
+    }
+
+    Student student = session.getStudent();
+    int otherHoursInWeek = bookedHoursInWeek(student.getId(), session.getSessionDate(), session.getId());
+    if (otherHoursInWeek + newHours > student.getWeeklyHourLimit()) {
+      throw new ApiException(HttpStatus.CONFLICT, "Student weekly hour limit exceeded");
+    }
+
+    long fee = calculateExtraHoursFee(session.getTutor().getHourlyRate(), oldEndHour, extraHours);
+    long updatedExtensionFee = (long) session.getExtensionFee() + fee;
+    session.setHours(newHours);
+    session.setExtensionCount(session.getExtensionCount() + 1);
+    session.setExtensionFee((int) updatedExtensionFee);
+    TutoringSession saved = sessionRepository.save(session);
+
+    SessionExtension extension = new SessionExtension();
+    extension.setSession(saved);
+    extension.setOldEndTime(LocalTime.of(oldEndHour, 0));
+    extension.setNewEndTime(LocalTime.of(newEndHour, 0));
+    extension.setExtraHours(extraHours);
+    extension.setFee(fee);
+    extension.setCreatedDate(today);
+    extensionRepository.save(extension);
+
+    List<SessionExtensionResponse> history = extensionRepository
+        .findBySessionIdOrderByIdAsc(saved.getId())
+        .stream()
+        .map(SessionExtensionResponse::from)
+        .toList();
+    return new ExtendSessionResponse(saved, fee, history);
+  }
+
+  public List<SessionExtensionResponse> listSessionExtensions(Long sessionId) {
+    validatePositiveId(sessionId, "id");
+    if (!sessionRepository.existsById(sessionId)) {
+      throw new ApiException(HttpStatus.NOT_FOUND, "Session not found");
+    }
+    return extensionRepository.findBySessionIdOrderByIdAsc(sessionId)
+        .stream()
+        .map(SessionExtensionResponse::from)
+        .toList();
   }
 
   /** Hours of the student's sessions (not CANCELLED) in the Monday-Sunday week of the given date. */

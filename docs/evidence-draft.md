@@ -237,3 +237,38 @@ Content-Type: application/json
 - Chuyển lọc trạng thái sang `Đã xác nhận` (`CONFIRMED`, vẫn giữ học viên `Le Bao Anh`): buổi `#3` xuất hiện với trạng thái `Đã xác nhận` và không còn nút `Xác nhận`.
 - Tải lại trang (`page.reload`): buổi `#3` vẫn là `Đã xác nhận` (không còn nút `Xác nhận`), thứ tự ngày `2026-12-23` vẫn là `#1, #3, #2`.
 - Console / Page errors: `Page errors: []` (0 lỗi JS/React; chỉ có log HTTP 409 chủ ý khi bấm `#19` và 404 `/favicon.ico`).
+
+---
+
+## Mục 4.2 – Thêm giờ học và lịch sử thêm giờ
+
+### 1. Kiểm tra MySQL tự tạo bảng `session_extensions` (`ddl-auto=update`)
+```text
+SHOW TABLES: session_extensions, sessions, students, tutors
+DESCRIBE session_extensions:
+  id (bigint, PRI, auto_increment), session_id (bigint, MUL/FK), old_end_time (time(6)),
+  new_end_time (time(6)), extra_hours (int), fee (bigint), created_date (date)
+```
+
+### 2. Kết quả kiểm thử API thật (`curl`)
+- `POST /api/sessions/8/extend {"extraHours":2}` (vắt qua mốc 18:00: 17:00–18:00 = 180.000 + 18:00–19:00 = 270.000; buổi thành 4 giờ > 3 giờ):
+  `HTTP 200`, `fee: 450000`, `price: 360000` (giữ nguyên), `extensionFee: 450000`, `hours: 4`, `endTime: "19:00"`, `extensionCount: 1`, `history: [{"id":1,"sessionId":8,"oldEndTime":"17:00","newEndTime":"19:00","extraHours":2,"fee":450000,"createdDate":"2026-12-23"}]`.
+- `POST /api/sessions/4/extend {"extraHours":1}` (trước 18:00: 16:00–17:00, 100%):
+  `HTTP 200`, `fee: 160000`, `hours: 3`, `endTime: "17:00"`, `extensionCount: 1`.
+- `POST /api/sessions/6/extend {"extraHours":1}` (từ 18:00 trở đi: 20:00–21:00, 150%, kết thúc đúng `21:00`, HV 2 đúng hạn mức 8/8 giờ tuần):
+  `HTTP 200`, `fee: 330000`, `hours: 2`, `endTime: "21:00"`, `extensionCount: 1`.
+- `POST /api/sessions/20/extend {"extraHours":1}` (kết thúc quá `21:00`): `HTTP 409`, `{"error":"Extended session cannot end after 21:00"}`.
+- `POST /api/sessions/5/extend {"extraHours":1}` (HV 1 vượt hạn mức tuần 6 giờ): `HTTP 409`, `{"error":"Student weekly hour limit exceeded"}`.
+- `POST /api/sessions/7/extend {"extraHours":1}` (đã thêm 2 lần, lần 3 bị chặn): `HTTP 409`, `{"error":"Session has reached the maximum of 2 extensions"}`.
+- `POST /api/sessions/19/extend {"extraHours":1}` (buổi đã qua `2026-12-20`): `HTTP 409`, `{"error":"Cannot extend a past session"}`.
+- `POST /api/sessions/11/extend {"extraHours":1}` (`COMPLETED`) và `#9` (`CANCELLED`): `HTTP 409`, `{"error":"Only PENDING or CONFIRMED sessions can be extended"}`.
+- `POST /api/sessions/999/extend {"extraHours":1}` (không tồn tại): `HTTP 404`, `{"error":"Session not found"}`.
+- `POST /api/sessions/8/extend {"extraHours":3}` và `{"extraHours":0}`: `HTTP 400`, `{"error":"extraHours must be 1 or 2"}`; `id=abc`: `HTTP 400`, `{"error":"Invalid value for parameter 'id'"}`.
+- Kiểm tra không thay đổi khi bị từ chối: `#5` giữ nguyên `hours=2, extCount=0, extFee=0, extensions=[]`; `#20` giữ nguyên `hours=1, extCount=0, extFee=0, extensions=[]`.
+- `GET /api/sessions/8/extensions`: `HTTP 200`, trả danh sách 1 bản ghi lịch sử `17:00 -> 19:00`, `fee: 450000`.
+
+### 3. Kiểm thử giao diện mục 4.2 trên trình duyệt thật (Playwright + Chrome profile tạm, do agent thực hiện)
+- Mở `http://localhost:5173`, bấm `Lịch sử` ở `#8`: hiển thị `17:00 -> 19:00`, `+2 giờ`, `450.000 VND`, `2026-12-23`.
+- Bấm `Thêm giờ` ở `#18` (`09:00–11:00`), chọn `2 giờ` và lưu: banner `Đã thêm 2 giờ cho buổi #18 (phí 300.000 VND)`, dòng `#18` cập nhật `09:00 – 13:00 (4 giờ)`, `600.000 VND`.
+- Bấm `Thêm giờ` ở `#20` (`+1 giờ`): banner lỗi `Extended session cannot end after 21:00`.
+- Tải lại trang (`page.reload`): `#18` vẫn hiển thị `09:00 – 13:00 (4 giờ)`, `600.000 VND`, bấm `Lịch sử` hiện đầy đủ dòng `11:00 -> 13:00`, `+2 giờ`, `300.000 VND`, `2026-12-23`; `Page errors: []`.

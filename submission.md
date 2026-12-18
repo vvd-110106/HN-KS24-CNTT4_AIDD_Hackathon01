@@ -1,10 +1,10 @@
 # PHIẾU NỘP BÀI – HACKATHON 01
 
 - **Mã đề:** 08
-- **Họ và tên:**
-- **Lớp:**
-- **Link repository GitHub:**
-- **Hệ điều hành:** (Windows / macOS)
+- **Họ và tên:**Vũ Văn Đoàn
+- **Lớp:**CNTT04
+- **Link repository GitHub:**https://github.com/vvd-110106/HN-KS24-CNTT4_AIDD_Hackathon01
+- **Hệ điều hành:** (Windows)
 - **Phiên bản Java, Node.js:**
 
 ---
@@ -87,11 +87,53 @@ curl -s -i -X POST http://localhost:8080/api/sessions -H "Content-Type: applicat
 Ghi các ca: giờ thêm trước 18:00, giờ thêm vắt qua mốc 18:00, buổi dài hơn 3 giờ sau khi thêm, kết thúc đúng 21:00, kết thúc sau 21:00, vượt hạn mức giờ/tuần, thêm giờ lần 3, số giờ thêm sai, buổi đã qua, xem lịch sử.
 
 ```shell
-(Lệnh hoặc thao tác đã chạy)
+# Kiểm thử API thật (curl) trên MySQL 8 (bảng session_extensions tự tạo bởi ddl-auto=update)
+curl -s -i -X POST http://localhost:8080/api/sessions/8/extend -H "Content-Type: application/json" -d '{"extraHours":2}'
+curl -s -i -X POST http://localhost:8080/api/sessions/4/extend -H "Content-Type: application/json" -d '{"extraHours":1}'
+curl -s -i -X POST http://localhost:8080/api/sessions/6/extend -H "Content-Type: application/json" -d '{"extraHours":1}'
+curl -s -i -X POST http://localhost:8080/api/sessions/20/extend -H "Content-Type: application/json" -d '{"extraHours":1}'
+curl -s -i -X POST http://localhost:8080/api/sessions/5/extend -H "Content-Type: application/json" -d '{"extraHours":1}'
+curl -s -i -X POST http://localhost:8080/api/sessions/7/extend -H "Content-Type: application/json" -d '{"extraHours":1}'
+curl -s -i -X POST http://localhost:8080/api/sessions/19/extend -H "Content-Type: application/json" -d '{"extraHours":1}'
+curl -s -i -X POST http://localhost:8080/api/sessions/11/extend -H "Content-Type: application/json" -d '{"extraHours":1}'
+curl -s -i -X POST http://localhost:8080/api/sessions/9/extend -H "Content-Type: application/json" -d '{"extraHours":1}'
+curl -s -i -X POST http://localhost:8080/api/sessions/999/extend -H "Content-Type: application/json" -d '{"extraHours":1}'
+curl -s -i -X POST http://localhost:8080/api/sessions/8/extend -H "Content-Type: application/json" -d '{"extraHours":3}'
+curl -s -i -X POST http://localhost:8080/api/sessions/8/extend -H "Content-Type: application/json" -d '{"extraHours":0}'
+curl -s -i -X POST http://localhost:8080/api/sessions/abc/extend -H "Content-Type: application/json" -d '{"extraHours":1}'
+curl -s -i http://localhost:8080/api/sessions/8/extensions
 ```
 
 ```text
-(Kết quả)
+[1. Truy vấn MySQL]
+- SHOW TABLES: có đủ session_extensions, sessions, students, tutors.
+- DESCRIBE session_extensions: id (PK), session_id (FK -> sessions), old_end_time, new_end_time, extra_hours, fee (bigint), created_date.
+
+[2. Kết quả API curl]
+- #8 thêm 2 giờ (vắt qua 18:00: 17:00-18:00 100% = 180.000, 18:00-19:00 150% = 270.000; buổi thành 4 giờ > 3 giờ):
+  HTTP 200 -> fee=450000, price=360000 (giữ nguyên), extensionFee=450000, hours=4, endTime="19:00", extensionCount=1, history có 1 dòng (17:00 -> 19:00).
+- #4 thêm 1 giờ (trước 18:00: 16:00-17:00, 100%): HTTP 200 -> fee=160000, hours=3, endTime="17:00", extensionCount=1.
+- #6 thêm 1 giờ (từ 18:00 trở đi: 20:00-21:00, 150%; kết thúc đúng 21:00; HV 2 chạm đúng hạn mức 8/8 giờ tuần):
+  HTTP 200 -> fee=330000, hours=2, endTime="21:00", extensionCount=1.
+- #20 thêm 1 giờ (kết thúc quá 21:00): HTTP 409 -> {"error":"Extended session cannot end after 21:00"}
+- #5 thêm 1 giờ (HV 1 vượt hạn mức 6 giờ/tuần): HTTP 409 -> {"error":"Student weekly hour limit exceeded"}
+- #7 thêm 1 giờ (đã thêm 2 lần): HTTP 409 -> {"error":"Session has reached the maximum of 2 extensions"}
+- #19 thêm 1 giờ (buổi đã qua 2026-12-20): HTTP 409 -> {"error":"Cannot extend a past session"}
+- #11 (COMPLETED) và #9 (CANCELLED): HTTP 409 -> {"error":"Only PENDING or CONFIRMED sessions can be extended"}
+- #999 (không tồn tại): HTTP 404 -> {"error":"Session not found"}
+- extraHours=3 hoặc 0: HTTP 400 -> {"error":"extraHours must be 1 or 2"}; id=abc: HTTP 400 -> {"error":"Invalid value for parameter 'id'"}
+- Xác minh không thay đổi sau yêu cầu bị từ chối: #5 (hours=2, extCount=0, extFee=0, extensions=[]) và #20 (hours=1, extCount=0, extFee=0, extensions=[]) giữ nguyên hoàn toàn.
+- GET /api/sessions/8/extensions: HTTP 200 -> [{"id":1,"sessionId":8,"oldEndTime":"17:00","newEndTime":"19:00","extraHours":2,"fee":450000,"createdDate":"2026-12-23"}].
+
+[3. Kết quả kiểm thử trình duyệt thật (Playwright + Chrome profile tạm, do agent thực hiện trên http://localhost:5173)]
+- Bấm "Lịch sử" ở #8 -> hiển thị 17:00 -> 19:00, +2 giờ, 450.000 VND, 2026-12-23.
+- Bấm "Thêm giờ" ở #18 (09:00-11:00, 2 giờ), chọn 2 giờ và lưu -> banner "Đã thêm 2 giờ cho buổi #18 (phí 300.000 VND)", dòng #18 cập nhật "09:00 – 13:00 (4 giờ)" và "600.000 VND".
+- Bấm "Thêm giờ" ở #20 (+1 giờ) -> hiện banner lỗi "Extended session cannot end after 21:00".
+- Tải lại trang (reload): #18 vẫn hiển thị "09:00 – 13:00 (4 giờ)", "600.000 VND", bấm "Lịch sử" tải lại từ server hiển thị đúng dòng 11:00 -> 13:00, +2 giờ, 300.000 VND; 0 lỗi JS/React (Page errors: []).
+
+[4. Kiểm thử tự động & build]
+- ./gradlew test: 32/32 PASS (SessionServiceTest: 25, SessionControllerTest: 7).
+- frontend npm run build: thành công (built in 646ms).
 ```
 
 ---
