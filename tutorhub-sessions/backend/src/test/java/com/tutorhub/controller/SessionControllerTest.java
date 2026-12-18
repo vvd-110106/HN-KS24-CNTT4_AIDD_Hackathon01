@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.tutorhub.dto.CompleteSessionResponse;
 import com.tutorhub.dto.ExtendSessionResponse;
 import com.tutorhub.dto.SessionExtensionResponse;
 import com.tutorhub.exception.ApiException;
@@ -119,5 +120,44 @@ class SessionControllerTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.sessionId").value(602))
         .andExpect(jsonPath("$.extensions[0].fee").value(450000));
+  }
+
+  @Test
+  void completeSession_acceptsPointsToUseOrPointsUsedAliasAndReturnsUpdatedStudentPoints() throws Exception {
+    TutoringSession completed = new TutoringSession();
+    completed.setId(701L);
+    completed.setStatus(SessionStatus.COMPLETED);
+    completed.setPaidAmount(460000);
+    completed.setPointsEarned(46);
+    completed.setActualHours(2);
+
+    when(sessionService.completeSession(eq(701L), any()))
+        .thenReturn(new CompleteSessionResponse(completed, 46, 500000L, 150L));
+
+    mockMvc.perform(
+            post("/api/sessions/701/complete")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"pointsUsed\":40}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.session.status").value("COMPLETED"))
+        .andExpect(jsonPath("$.session.actualHours").value(2))
+        .andExpect(jsonPath("$.studentPoints").value(46));
+  }
+
+  @Test
+  void completeSession_rejectsDecimalOrNonIntegerPointsWith400() throws Exception {
+    mockMvc.perform(
+            post("/api/sessions/701/complete")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"pointsToUse\":1.5}"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.error").isNotEmpty());
+
+    mockMvc.perform(
+            post("/api/sessions/701/complete")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"pointsToUse\":\"abc\"}"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.error").isNotEmpty());
   }
 }

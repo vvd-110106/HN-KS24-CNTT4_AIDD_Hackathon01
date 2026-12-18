@@ -143,11 +143,61 @@ curl -s -i http://localhost:8080/api/sessions/8/extensions
 Ghi các ca: hoàn thành không dùng điểm, dùng điểm, dùng đúng mức tối đa, dùng quá 30%, dùng quá số điểm đang có, số điểm sai, buổi chưa tới ngày, buổi rút ngắn do gia sư (theo quyết định của bạn), báo cáo một khoảng ngày, báo cáo sai tham số.
 
 ```shell
-(Lệnh hoặc thao tác đã chạy)
+# Hoàn thành buổi & điểm thưởng & actualHours (curl)
+curl -s -i -X POST http://localhost:8080/api/sessions/10/complete -H "Content-Type: application/json" -d '{"pointsToUse":41}'
+curl -s -i -X POST http://localhost:8080/api/sessions/1/complete -H "Content-Type: application/json" -d '{"pointsToUse":61,"actualHours":1}'
+curl -s -i -X POST http://localhost:8080/api/sessions/1/complete -H "Content-Type: application/json" -d '{"pointsToUse":-1}'
+curl -s -i -X POST http://localhost:8080/api/sessions/1/complete -H "Content-Type: application/json" -d '{"pointsToUse":"abc"}'
+curl -s -i -X POST http://localhost:8080/api/sessions/1/complete -H "Content-Type: application/json" -d '{"pointsToUse":1.5}'
+curl -s -i -X POST http://localhost:8080/api/sessions/1/complete -H "Content-Type: application/json" -d '{"actualHours":0}'
+curl -s -i -X POST http://localhost:8080/api/sessions/1/complete -H "Content-Type: application/json" -d '{"actualHours":3}'
+curl -s -i -X POST http://localhost:8080/api/sessions/5/complete -H "Content-Type: application/json" -d '{"pointsToUse":0}'
+curl -s -i -X POST http://localhost:8080/api/sessions/19/complete -H "Content-Type: application/json" -d '{"pointsToUse":0}'
+curl -s -i -X POST http://localhost:8080/api/sessions/999/complete -H "Content-Type: application/json" -d '{"pointsToUse":0}'
+curl -s -i -X POST http://localhost:8080/api/sessions/10/complete -H "Content-Type: application/json" -d '{"pointsToUse":40}'
+curl -s -i -X POST http://localhost:8080/api/sessions/10/complete -H "Content-Type: application/json" -d '{"pointsToUse":0}'
+curl -s -i -X POST http://localhost:8080/api/sessions/1/complete -H "Content-Type: application/json" -d '{"pointsToUse":0,"actualHours":1}'
+curl -s -i -X POST http://localhost:8080/api/sessions/3/complete -H "Content-Type: application/json" -d '{}'
+# Dùng đúng trần 30% trên buổi #24 hôm nay (HV 4 có 300 điểm, giá 160.000 -> tối đa 48 điểm)
+curl -s -i -X POST http://localhost:8080/api/sessions/24/complete -H "Content-Type: application/json" -d '{"pointsUsed":48}'
+# Báo cáo tổng hợp
+curl -s -i "http://localhost:8080/api/reports/summary?from=2026-12-01&to=2026-12-31"
+curl -s -i "http://localhost:8080/api/reports/summary?from=2026-12-28&to=2026-12-31"
+curl -s -i "http://localhost:8080/api/reports/summary?from=2026-12-18&to=2026-12-25"
+curl -s -i "http://localhost:8080/api/reports/summary?from=2026-12-31&to=2026-12-01"
+curl -s -i "http://localhost:8080/api/reports/summary?from=2026-02-30&to=2026-12-31"
+curl -s -i "http://localhost:8080/api/reports/summary?from=2026-12-01"
 ```
 
 ```text
-(Kết quả)
+[1. Truy vấn MySQL]
+- DESCRIBE sessions: có cột actual_hours (int, Null=YES, Default=NULL) tự tạo bởi ddl-auto=update.
+
+[2. Kết quả API curl]
+- Hoàn thành dùng điểm (#10, không nhập actualHours, dùng 40 điểm): HTTP 200 -> totalAmount=500000, maxPoints=150, paidAmount=460000, pointsEarned=46, studentPoints=46, completedDate="2026-12-23", actualHours=2.
+- Hoàn thành lặp lại #10: HTTP 409 -> {"error":"Only CONFIRMED sessions can be completed"}; GET /api/students xác nhận HV 2 vẫn giữ 46 điểm (không cộng 2 lần). Sau COMPLETED, confirm/extend #10 đều trả HTTP 409.
+- Hoàn thành không dùng điểm (#3, body rỗng {}): HTTP 200 -> paidAmount=250000, pointsEarned=25, studentPoints=25, actualHours=1.
+- Hoàn thành rút ngắn do gia sư (#1, actualHours=1, pointsToUse=0 theo mục 5 docs/SPEC.md): HTTP 200 -> totalAmount=200000, maxPoints=60, paidAmount=200000, pointsEarned=20, studentPoints=140, actualHours=1.
+- Hoàn thành dùng đúng mức tối đa 30% (#24, price=160000, pointsUsed=48): HTTP 200 -> maxPoints=48, paidAmount=112000, pointsEarned=11, studentPoints=263.
+- Dùng quá 30% (#1 actualHours=1, pointsToUse=61 > 60): HTTP 409 -> {"error":"pointsToUse exceeds the 30% limit"}
+- Dùng quá số điểm đang có (#10 pointsToUse=41 > 40): HTTP 409 -> {"error":"Student does not have enough points"}
+- Số điểm sai: pointsToUse=-1 -> HTTP 400; pointsToUse="abc" -> HTTP 400; pointsToUse=1.5 -> HTTP 400; actualHours=0 hoặc 3 -> HTTP 400.
+- Buổi chưa tới ngày (#5, 2026-12-26 > TODAY): HTTP 409 -> {"error":"Cannot complete a future session"}
+- Sai trạng thái (#19 PENDING): HTTP 409 -> {"error":"Only CONFIRMED sessions can be completed"}; #999 -> HTTP 404.
+- Báo cáo 2026-12-01..2026-12-31 (dữ liệu gốc trước hoàn thành mới): HTTP 200 -> completedCount=6, cancelledCount=3, totalRevenue=2470000, cancelRate=33.
+- Báo cáo 2026-12-28..2026-12-31 (mẫu số bằng 0): HTTP 200 -> completedCount=0, cancelledCount=0, totalRevenue=0, cancelRate=0.
+- Báo cáo 2026-12-18..2026-12-25 (sau khi hoàn thành #10, #1, #3 -> 1 huỷ / 7 hoàn thành = 12,5%): HTTP 200 -> completedCount=7, cancelledCount=1, totalRevenue=2620000, cancelRate=13 (làm tròn half-up).
+- Báo cáo sai tham số: from > to -> HTTP 400; 2026-02-30 -> HTTP 400; thiếu to -> HTTP 400.
+
+[3. Kết quả kiểm thử trình duyệt thật (Playwright + Chrome profile tạm, do agent thực hiện trên http://localhost:5173)]
+- Xem báo cáo 2026-12-18..2026-12-25 -> hiển thị "Hoàn thành 7", "Đã huỷ 1", "Doanh thu 2.620.000 VND", "Tỷ lệ huỷ 13%".
+- Hoàn thành buổi #2 qua form Hoàn thành (nhập pointsToUse=46, bỏ trống actualHours) -> banner "Đã hoàn thành buổi #2 · Thực trả 314.000 VND · Tích 31 điểm · Điểm mới: 31"; điểm HV 2 trên thanh điểm tự cập nhật ngay từ "46 điểm" sang "31 điểm" (không cần reload).
+- Tải lại trang (reload): #2 vẫn "Đã học xong" (314.000 VND), HV 2 vẫn "31 điểm", xem lại báo cáo 2026-12-18..2026-12-25 cập nhật thành "Hoàn thành 8, Đã huỷ 1, Doanh thu 2.934.000 VND, Tỷ lệ huỷ 11%".
+- Nhập khoảng báo cáo sai 2026-12-31..2026-12-01 -> hiện banner lỗi "from must be on or before to"; 0 lỗi JS/React (Page errors: []).
+
+[4. Kiểm thử tự động & build]
+- ./gradlew test: 47/47 PASS (SessionServiceTest: 36, SessionControllerTest: 9, ReportControllerTest: 2).
+- frontend npm run build: thành công (built in 845ms).
 ```
 
 ---

@@ -57,3 +57,20 @@ export async function extendSession(id, extraHours) {
 export async function fetchSessionExtensions(id) {
   return parseResponse(await fetch(`/api/sessions/${id}/extensions`));
 }
+
+export async function completeSession(id, payload) {
+  return parseResponse(
+    await fetch(`/api/sessions/${id}/complete`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    })
+  );
+}
+
+export async function fetchReportSummary(from, to) {
+  const params = new URLSearchParams();
+  if (from) params.set("from", from);
+  if (to) params.set("to", to);
+  return parseResponse(await fetch(`/api/reports/summary?${params.toString()}`));
+}

@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import {
+  completeSession,
   confirmSession,
   createSession,
   extendSession,
   fetchHealth,
+  fetchReportSummary,
   fetchSessionExtensions,
   fetchSessions,
   fetchStudents,
@@ -38,6 +40,10 @@ export default function App() {
   const [extendingSession, setExtendingSession] = useState(null);
   const [extraHours, setExtraHours] = useState("1");
   const [historyPanel, setHistoryPanel] = useState(null);
+  const [completingSession, setCompletingSession] = useState(null);
+  const [completeForm, setCompleteForm] = useState({ pointsToUse: "0", actualHours: "" });
+  const [reportRange, setReportRange] = useState({ from: "2026-12-01", to: "2026-12-31" });
+  const [reportData, setReportData] = useState(null);
 
   async function refreshList(nextFilters = filters) {
     try {
@@ -47,6 +53,11 @@ export default function App() {
     } catch (err) {
       setBanner({ type: "err", text: err.message });
     }
+  }
+
+  async function refreshStudents() {
+    const studentsData = await fetchStudents();
+    setStudents(studentsData.students);
   }
 
   useEffect(() => {
@@ -123,6 +134,44 @@ export default function App() {
     }
   }
 
+  function openCompleteForm(session) {
+    setCompletingSession(session);
+    setCompleteForm({ pointsToUse: "0", actualHours: "" });
+  }
+
+  async function handleCompleteSubmit(event) {
+    event.preventDefault();
+    if (!completingSession) return;
+    try {
+      const payload = {
+        pointsToUse: completeForm.pointsToUse === "" ? 0 : Number(completeForm.pointsToUse),
+      };
+      if (completeForm.actualHours.trim() !== "") {
+        payload.actualHours = Number(completeForm.actualHours);
+      }
+      const data = await completeSession(completingSession.id, payload);
+      setBanner({
+        type: "ok",
+        text: `Đã hoàn thành buổi #${completingSession.id} · Thực trả ${money(data.session.paidAmount)} · Tích ${data.session.pointsEarned} điểm · Điểm mới: ${data.studentPoints}`,
+      });
+      setCompletingSession(null);
+      await Promise.all([refreshList(), refreshStudents()]);
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handleFetchReport(event) {
+    event.preventDefault();
+    try {
+      const data = await fetchReportSummary(reportRange.from, reportRange.to);
+      setReportData(data);
+      setBanner(null);
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
   return (
     <div>
       <h1>TutorHub</h1>
@@ -175,9 +224,18 @@ export default function App() {
           <select value={filters.studentId} onChange={(e) => changeFilter("studentId", e.target.value)}>
             <option value="">Tất cả học viên</option>
             {students.map((student) => (
-              <option key={student.id} value={student.id}>{student.name}</option>
+              <option key={student.id} value={student.id}>
+                {student.name} ({student.points} điểm)
+              </option>
             ))}
           </select>
+        </div>
+        <div className="student-points-bar" data-testid="student-points-bar">
+          {students.map((student) => (
+            <span key={student.id} className="pill" data-student-id={student.id}>
+              {student.name}: <strong>{student.points} điểm</strong>
+            </span>
+          ))}
         </div>
         <table>
           <thead>
@@ -207,6 +265,11 @@ export default function App() {
                         Thêm giờ
                       </button>
                     )}
+                    {session.status === "CONFIRMED" && (
+                      <button type="button" onClick={() => openCompleteForm(session)}>
+                        Hoàn thành
+                      </button>
+                    )}
                     <button type="button" className="secondary" onClick={() => handleViewHistory(session.id)}>
                       Lịch sử
                     </button>
@@ -234,6 +297,45 @@ export default function App() {
             </label>
             <button type="submit">Lưu thêm giờ</button>
             <button type="button" className="secondary" onClick={() => setExtendingSession(null)}>
+              Đóng
+            </button>
+          </form>
+        </div>
+      )}
+
+      {completingSession && (
+        <div className="card" data-testid="complete-panel">
+          <h3>Hoàn thành buổi #{completingSession.id}</h3>
+          <div className="meta">
+            Học viên: {completingSession.student?.name} (hiện có{" "}
+            {students.find((s) => s.id === completingSession.student?.id)?.points ?? completingSession.student?.points ?? 0} điểm)
+            · Tổng dự kiến: {money(completingSession.price + completingSession.extensionFee)} · Thời lượng: {completingSession.hours} giờ
+          </div>
+          <form className="inline-form" onSubmit={handleCompleteSubmit}>
+            <label>
+              Điểm muốn dùng{" "}
+              <input
+                type="number"
+                min="0"
+                name="pointsToUse"
+                value={completeForm.pointsToUse}
+                onChange={(e) => setCompleteForm({ ...completeForm, pointsToUse: e.target.value })}
+              />
+            </label>
+            <label>
+              Số giờ thực học (actualHours, tùy chọn){" "}
+              <input
+                type="number"
+                min="1"
+                max={completingSession.hours}
+                name="actualHours"
+                placeholder={`Mặc định ${completingSession.hours}`}
+                value={completeForm.actualHours}
+                onChange={(e) => setCompleteForm({ ...completeForm, actualHours: e.target.value })}
+              />
+            </label>
+            <button type="submit">Xác nhận hoàn thành</button>
+            <button type="button" className="secondary" onClick={() => setCompletingSession(null)}>
               Đóng
             </button>
           </form>
@@ -273,6 +375,39 @@ export default function App() {
           )}
         </div>
       )}
+
+      <div className="card" data-testid="report-panel">
+        <h3>Báo cáo tổng hợp</h3>
+        <form className="inline-form" onSubmit={handleFetchReport}>
+          <label>
+            Từ ngày{" "}
+            <input
+              type="date"
+              name="reportFrom"
+              value={reportRange.from}
+              onChange={(e) => setReportRange({ ...reportRange, from: e.target.value })}
+            />
+          </label>
+          <label>
+            Đến ngày{" "}
+            <input
+              type="date"
+              name="reportTo"
+              value={reportRange.to}
+              onChange={(e) => setReportRange({ ...reportRange, to: e.target.value })}
+            />
+          </label>
+          <button type="submit">Xem báo cáo</button>
+        </form>
+        {reportData && (
+          <div className="report-grid" data-testid="report-result">
+            <div className="stat-box"><span>Hoàn thành</span><strong>{reportData.completedCount}</strong></div>
+            <div className="stat-box"><span>Đã huỷ</span><strong>{reportData.cancelledCount}</strong></div>
+            <div className="stat-box"><span>Doanh thu</span><strong>{money(reportData.totalRevenue)}</strong></div>
+            <div className="stat-box"><span>Tỷ lệ huỷ</span><strong>{reportData.cancelRate}%</strong></div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -272,3 +272,51 @@ DESCRIBE session_extensions:
 - Bấm `Thêm giờ` ở `#18` (`09:00–11:00`), chọn `2 giờ` và lưu: banner `Đã thêm 2 giờ cho buổi #18 (phí 300.000 VND)`, dòng `#18` cập nhật `09:00 – 13:00 (4 giờ)`, `600.000 VND`.
 - Bấm `Thêm giờ` ở `#20` (`+1 giờ`): banner lỗi `Extended session cannot end after 21:00`.
 - Tải lại trang (`page.reload`): `#18` vẫn hiển thị `09:00 – 13:00 (4 giờ)`, `600.000 VND`, bấm `Lịch sử` hiện đầy đủ dòng `11:00 -> 13:00`, `+2 giờ`, `300.000 VND`, `2026-12-23`; `Page errors: []`.
+
+---
+
+## Mục 4.3 – Hoàn thành buổi, điểm thưởng, `actualHours` và báo cáo
+
+### 1. Kiểm tra MySQL tự tạo cột `actual_hours` (`ddl-auto=update`)
+```text
+DESCRIBE sessions:
+  ... completed_date (date, YES, NULL), actual_hours (int, YES, NULL)
+```
+
+### 2. Kết quả kiểm thử API thật (`curl`)
+- `POST /api/sessions/10/complete {"pointsToUse":40}` (không nhập `actualHours`, HV 2 có 40 điểm, `price=500000`):
+  `HTTP 200`, `totalAmount: 500000`, `maxPoints: 150`, `paidAmount: 460000`, `pointsEarned: 46`, `studentPoints: 46`, `completedDate: "2026-12-23"`, `actualHours: 2`.
+- Gọi hoàn thành lặp lại `#10`: `HTTP 409`, `{"error":"Only CONFIRMED sessions can be completed"}`; kiểm tra `GET /api/students` HV 2 giữ nguyên `46` điểm (không cộng điểm hai lần).
+- Sau `COMPLETED`, gọi `POST /api/sessions/10/confirm` và `POST /api/sessions/10/extend`: đều `HTTP 409`.
+- `POST /api/sessions/1/complete {"pointsToUse":0,"actualHours":1}` (Quy tắc tự quyết: buổi `#1` 2 giờ giá `200.000`/h, rút ngắn còn `1` giờ):
+  `HTTP 200`, `totalAmount: 200000`, `maxPoints: 60`, `paidAmount: 200000`, `pointsEarned: 20`, `studentPoints: 140`, `actualHours: 1`, `completedDate: "2026-12-23"`.
+- `POST /api/sessions/3/complete {}` (không dùng điểm, body rỗng):
+  `HTTP 200`, `paidAmount: 250000`, `pointsEarned: 25`, `studentPoints: 25`, `actualHours: 1`.
+- Dùng đúng mức trần 30% (`#24` ngày `2026-12-23`, `160.000`, HV 4 có 300 điểm, gửi `{"pointsUsed":48}`):
+  `HTTP 200`, `maxPoints: 48`, `paidAmount: 112000`, `pointsEarned: 11`, `studentPoints: 263`.
+- Các ca lỗi hoàn thành:
+  - `#10` `pointsToUse: 41` (vượt số điểm đang có 40) → `HTTP 409`, `{"error":"Student does not have enough points"}`.
+  - `#1` `actualHours: 1, pointsToUse: 61` (vượt trần 30% = 60 điểm) → `HTTP 409`, `{"error":"pointsToUse exceeds the 30% limit"}`.
+  - `#1` `pointsToUse: -1` → `HTTP 400`, `{"error":"pointsToUse must be a non-negative integer"}`; `pointsToUse: "abc"` và `1.5` → `HTTP 400`, `{"error":"Invalid JSON payload"}`.
+  - `#1` `actualHours: 0` và `actualHours: 3` (> 2) → `HTTP 400`, `{"error":"actualHours must be between 1 and session hours"}`.
+  - `#5` (`2026-12-26 > TODAY`, chưa tới ngày) → `HTTP 409`, `{"error":"Cannot complete a future session"}`.
+  - `#19` (`PENDING`) → `HTTP 409`, `{"error":"Only CONFIRMED sessions can be completed"}`.
+  - `#999` (không tồn tại) → `HTTP 404`, `{"error":"Session not found"}`.
+- Báo cáo tổng hợp `GET /api/reports/summary`:
+  - `from=2026-12-01&to=2026-12-31` (trước khi hoàn thành thêm): `HTTP 200`, `completedCount: 6, cancelledCount: 3, totalRevenue: 2470000, cancelRate: 33`.
+  - `from=2026-12-28&to=2026-12-31` (mẫu số bằng 0): `HTTP 200`, `completedCount: 0, cancelledCount: 0, totalRevenue: 0, cancelRate: 0`.
+  - `from=2026-12-18&to=2026-12-25` (sau khi hoàn thành `#10, #1, #3`: `7` hoàn thành, `1` huỷ = `12,5%` làm tròn half-up): `HTTP 200`, `completedCount: 7, cancelledCount: 1, totalRevenue: 2620000, cancelRate: 13`.
+  - `from=2026-12-31&to=2026-12-01` → `HTTP 400`, `{"error":"from must be on or before to"}`.
+  - `from=2026-02-30&to=2026-12-31` → `HTTP 400`, `{"error":"from is not a valid calendar date"}`.
+  - Thiếu `to` (`from=2026-12-01`) → `HTTP 400`, `{"error":"Missing required parameter 'to'"}`.
+
+### 3. Kiểm thử giao diện mục 4.3 trên trình duyệt thật (Playwright + Chrome profile tạm, do agent thực hiện)
+- Xem báo cáo `2026-12-18` → `2026-12-25`: hiển thị `Hoàn thành 7`, `Đã huỷ 1`, `Doanh thu 2.620.000 VND`, `Tỷ lệ huỷ 13%`.
+- Trước khi hoàn thành `#2`: thanh điểm học viên hiển thị `Tran Minh Chau: 46 điểm`.
+- Bấm `Hoàn thành` ở `#2`, nhập `pointsToUse = 46`, bỏ trống `actualHours`, bấm `Xác nhận hoàn thành`:
+  - Banner: `Đã hoàn thành buổi #2 · Thực trả 314.000 VND · Tích 31 điểm · Điểm mới: 31`.
+  - Thanh điểm học viên cập nhật ngay thành `Tran Minh Chau: 31 điểm` (không cần F5).
+  - Dòng `#2` cập nhật `314.000 VND`, `Đã học xong`.
+- Tải lại trang (`page.reload`): `Tran Minh Chau` vẫn là `31 điểm`, `#2` vẫn là `Đã học xong`, xem lại báo cáo `2026-12-18..2026-12-25` cập nhật thành `Hoàn thành 8, Đã huỷ 1, Doanh thu 2.934.000 VND, Tỷ lệ huỷ 11%`.
+- Nhập khoảng báo cáo ngược `2026-12-31..2026-12-01`: hiện banner lỗi `from must be on or before to`.
+- `Page errors: []` (0 lỗi JS/React).

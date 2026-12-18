@@ -50,3 +50,9 @@ th { background: #f1f5f9; }
 .inline-form { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .panel-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
 .panel-header h3 { margin: 0; }
+.student-points-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.pill { background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 999px; padding: 4px 10px; font-size: 13px; }
+.report-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 12px; }
+.stat-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px; display: flex; flex-direction: column; gap: 4px; }
+.stat-box span { font-size: 12px; color: #64748b; }
+.stat-box strong { font-size: 18px; color: #0f766e; }
