@@ -104,6 +104,7 @@ export default function App() {
   }
 
   function openExtendForm(session) {
+    setCompletingSession(null);
     setExtendingSession(session);
     setExtraHours("1");
   }
@@ -135,6 +136,7 @@ export default function App() {
   }
 
   function openCompleteForm(session) {
+    setExtendingSession(null);
     setCompletingSession(session);
     setCompleteForm({ pointsToUse: "0", actualHours: "" });
   }
@@ -168,6 +170,7 @@ export default function App() {
       setReportData(data);
       setBanner(null);
     } catch (err) {
+      setReportData(null);
       setBanner({ type: "err", text: err.message });
     }
   }
@@ -303,44 +306,63 @@ export default function App() {
         </div>
       )}
 
-      {completingSession && (
-        <div className="card" data-testid="complete-panel">
-          <h3>Hoàn thành buổi #{completingSession.id}</h3>
-          <div className="meta">
-            Học viên: {completingSession.student?.name} (hiện có{" "}
-            {students.find((s) => s.id === completingSession.student?.id)?.points ?? completingSession.student?.points ?? 0} điểm)
-            · Tổng dự kiến: {money(completingSession.price + completingSession.extensionFee)} · Thời lượng: {completingSession.hours} giờ
+      {completingSession && (() => {
+        const currentStudentPoints =
+          students.find((s) => s.id === completingSession.student?.id)?.points ??
+          completingSession.student?.points ??
+          0;
+        const parsedActual =
+          completeForm.actualHours.trim() === ""
+            ? completingSession.hours
+            : Number(completeForm.actualHours);
+        const effectiveActual =
+          Number.isInteger(parsedActual) && parsedActual >= 1 && parsedActual <= completingSession.hours
+            ? parsedActual
+            : completingSession.hours;
+        const missingHours = completingSession.hours - effectiveActual;
+        const estimatedTotal =
+          completingSession.price +
+          completingSession.extensionFee -
+          missingHours * (completingSession.tutor?.hourlyRate || 0);
+        const estimatedMaxPoints = Math.floor((estimatedTotal * 30) / 100000);
+        return (
+          <div className="card" data-testid="complete-panel">
+            <h3>Hoàn thành buổi #{completingSession.id}</h3>
+            <div className="meta">
+              Học viên: {completingSession.student?.name} (hiện có {currentStudentPoints} điểm)
+              · Tổng dự kiến: {money(estimatedTotal)} · Tối đa 30%: {estimatedMaxPoints} điểm · Thời lượng: {completingSession.hours} giờ
+            </div>
+            <form className="inline-form" onSubmit={handleCompleteSubmit}>
+              <label>
+                Điểm muốn dùng{" "}
+                <input
+                  type="number"
+                  min="0"
+                  name="pointsToUse"
+                  value={completeForm.pointsToUse}
+                  onChange={(e) => setCompleteForm({ ...completeForm, pointsToUse: e.target.value })}
+                />
+              </label>
+              <label>
+                Số giờ thực học (actualHours, tùy chọn){" "}
+                <input
+                  type="number"
+                  min="1"
+                  max={completingSession.hours}
+                  name="actualHours"
+                  placeholder={`Mặc định ${completingSession.hours}`}
+                  value={completeForm.actualHours}
+                  onChange={(e) => setCompleteForm({ ...completeForm, actualHours: e.target.value })}
+                />
+              </label>
+              <button type="submit">Xác nhận hoàn thành</button>
+              <button type="button" className="secondary" onClick={() => setCompletingSession(null)}>
+                Đóng
+              </button>
+            </form>
           </div>
-          <form className="inline-form" onSubmit={handleCompleteSubmit}>
-            <label>
-              Điểm muốn dùng{" "}
-              <input
-                type="number"
-                min="0"
-                name="pointsToUse"
-                value={completeForm.pointsToUse}
-                onChange={(e) => setCompleteForm({ ...completeForm, pointsToUse: e.target.value })}
-              />
-            </label>
-            <label>
-              Số giờ thực học (actualHours, tùy chọn){" "}
-              <input
-                type="number"
-                min="1"
-                max={completingSession.hours}
-                name="actualHours"
-                placeholder={`Mặc định ${completingSession.hours}`}
-                value={completeForm.actualHours}
-                onChange={(e) => setCompleteForm({ ...completeForm, actualHours: e.target.value })}
-              />
-            </label>
-            <button type="submit">Xác nhận hoàn thành</button>
-            <button type="button" className="secondary" onClick={() => setCompletingSession(null)}>
-              Đóng
-            </button>
-          </form>
-        </div>
-      )}
+        );
+      })()}
 
       {historyPanel && (
         <div className="card" data-testid="history-panel">

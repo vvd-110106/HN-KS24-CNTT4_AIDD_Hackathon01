@@ -827,4 +827,23 @@ class SessionServiceTest {
         .extracting(ex -> ((ApiException) ex).getStatus())
         .isEqualTo(HttpStatus.BAD_REQUEST);
   }
+
+  @Test
+  void getReportSummary_includesSingleDayBoundaryWhenFromEqualsTo() {
+    Tutor tutor = buildTutor(101L, 200000);
+    Student student = buildStudent(201L, 8, 0);
+    TutoringSession completed = buildSession(898L, tutor, student, TEST_TODAY, LocalTime.of(9, 0), 2, SessionStatus.COMPLETED);
+    completed.setPaidAmount(300000);
+    TutoringSession cancelled = buildSession(899L, tutor, student, TEST_TODAY, LocalTime.of(14, 0), 2, SessionStatus.CANCELLED);
+
+    when(sessionRepository.findBySessionDateBetween(TEST_TODAY, TEST_TODAY))
+        .thenReturn(List.of(completed, cancelled));
+
+    ReportSummaryResponse report = sessionService.getReportSummary(TEST_TODAY_RAW, TEST_TODAY_RAW);
+
+    assertThat(report.getCompletedCount()).isEqualTo(1L);
+    assertThat(report.getCancelledCount()).isEqualTo(1L);
+    assertThat(report.getTotalRevenue()).isEqualTo(300000L);
+    assertThat(report.getCancelRate()).isEqualTo(50);
+  }
 }

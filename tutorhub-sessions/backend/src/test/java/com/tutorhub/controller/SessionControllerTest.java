@@ -108,6 +108,13 @@ class SessionControllerTest {
                 .content("{\"extraHours\":1}"))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.error").isNotEmpty());
+
+    mockMvc.perform(
+            post("/api/sessions/602/extend")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"extraHours\":1.5}"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.error").isNotEmpty());
   }
 
   @Test

@@ -220,6 +220,7 @@ public class SessionService {
     return new ExtendSessionResponse(saved, fee, history);
   }
 
+  @Transactional(readOnly = true)
   public List<SessionExtensionResponse> listSessionExtensions(Long sessionId) {
     validatePositiveId(sessionId, "id");
     if (!sessionRepository.existsById(sessionId)) {
